@@ -1499,6 +1499,325 @@ export const DataService = {
     return store.purchases;
   },
 
+  async getPurchaseById(id: string) {
+    if (await checkMongoConnection()) {
+      return await Purchase.findById(id).lean();
+    }
+    const store = readStore();
+    return store.purchases.find((p) => String(p._id) === String(id)) || null;
+  },
+
+  async updatePurchase(
+    id: string,
+    data: {
+      supplierName?: string;
+      supplierGstin?: string;
+      supplierPhone?: string;
+      purchaseDate?: string | Date;
+      items: Array<{
+        productId: string;
+        productName: string;
+        sku: string;
+        quantity: number;
+        purchasePrice: number;
+        gstRate?: number;
+      }>;
+      notes?: string;
+    },
+    user: { userId?: string; userName?: string }
+  ) {
+    const formattedItems = (data.items || []).map((it: any) => {
+      const qty = Math.max(1, Number(it.quantity) || 1);
+      const price = Math.max(0, Number(it.purchasePrice) || 0);
+      const rate = Number(it.gstRate) || 0;
+      const taxable = qty * price;
+      const tax = (taxable * rate) / 100;
+      const lineTotal = taxable + tax;
+
+      return {
+        productId: it.productId,
+        productName: it.productName,
+        sku: it.sku,
+        quantity: qty,
+        purchasePrice: price,
+        gstRate: rate,
+        totalAmount: lineTotal,
+      };
+    });
+
+    const totalTaxable = formattedItems.reduce((acc, it) => acc + it.quantity * it.purchasePrice, 0);
+    const totalTax = formattedItems.reduce((acc, it) => acc + (it.quantity * it.purchasePrice * it.gstRate) / 100, 0);
+    const totalAmount = totalTaxable + totalTax;
+
+    if (await checkMongoConnection()) {
+      return await runInMongoTransaction(async (session) => {
+        const purchase = await Purchase.findById(id).session(session || null);
+        if (!purchase) throw new Error("Purchase not found");
+        if (purchase.status === "cancelled") {
+          throw new Error("Cannot edit a cancelled purchase");
+        }
+
+        // Map old items by productId
+        const oldItemsMap = new Map<string, { qty: number; name: string; sku: string }>();
+        for (const it of purchase.items) {
+          const pid = String(it.productId);
+          const current = oldItemsMap.get(pid);
+          oldItemsMap.set(pid, {
+            qty: (current?.qty || 0) + Number(it.quantity),
+            name: it.productName,
+            sku: it.sku,
+          });
+        }
+
+        // Map new items by productId
+        const newItemsMap = new Map<string, { qty: number; name: string; sku: string; price: number }>();
+        for (const it of formattedItems) {
+          const pid = String(it.productId);
+          const current = newItemsMap.get(pid);
+          newItemsMap.set(pid, {
+            qty: (current?.qty || 0) + Number(it.quantity),
+            name: it.productName,
+            sku: it.sku,
+            price: Number(it.purchasePrice),
+          });
+        }
+
+        // Unique product IDs across old and new
+        const allProductIds = new Set([...oldItemsMap.keys(), ...newItemsMap.keys()]);
+
+        for (const pid of allProductIds) {
+          const oldQty = oldItemsMap.get(pid)?.qty || 0;
+          const newQty = newItemsMap.get(pid)?.qty || 0;
+          const delta = newQty - oldQty;
+
+          if (delta !== 0) {
+            const prod = await Product.findById(pid).session(session || null);
+            if (prod) {
+              const prev = Number(prod.availableQuantity || 0);
+              const next = Math.max(0, prev + delta);
+              prod.availableQuantity = next;
+              const newPrice = newItemsMap.get(pid)?.price;
+              if (newPrice && newPrice > 0) prod.purchasePrice = newPrice;
+              await prod.save({ session });
+
+              await StockMovement.create(
+                [
+                  {
+                    productId: prod._id,
+                    productName: prod.name,
+                    sku: prod.sku,
+                    type: "adjustment",
+                    quantity: delta,
+                    previousQuantity: prev,
+                    newQuantity: next,
+                    referenceType: "purchase",
+                    referenceNumber: purchase.purchaseNumber,
+                    reason: `Purchase edit adjustment for ${purchase.purchaseNumber} (Qty changed from ${oldQty} to ${newQty})`,
+                    unitCost: newPrice || prod.purchasePrice,
+                    performedBy: user,
+                  },
+                ],
+                { session }
+              );
+            }
+          }
+        }
+
+        if (data.supplierName) purchase.supplierName = data.supplierName.trim();
+        if (data.supplierGstin !== undefined) purchase.supplierGstin = data.supplierGstin.trim().toUpperCase();
+        if (data.supplierPhone !== undefined) purchase.supplierPhone = data.supplierPhone.trim();
+        if (data.purchaseDate) purchase.purchaseDate = new Date(data.purchaseDate);
+        purchase.items = formattedItems as any;
+        purchase.totalTaxable = totalTaxable;
+        purchase.totalTax = totalTax;
+        purchase.totalAmount = totalAmount;
+        if (data.notes !== undefined) purchase.notes = data.notes;
+
+        await purchase.save({ session });
+        return purchase.toObject();
+      });
+    }
+
+    const store = readStore();
+    const pIdx = store.purchases.findIndex((p) => String(p._id) === String(id));
+    if (pIdx === -1) throw new Error("Purchase not found");
+    const purchase = store.purchases[pIdx];
+    if (purchase.status === "cancelled") {
+      throw new Error("Cannot edit a cancelled purchase");
+    }
+
+    const oldItemsMap = new Map<string, { qty: number; name: string; sku: string }>();
+    for (const it of purchase.items || []) {
+      const pid = String(it.productId);
+      const current = oldItemsMap.get(pid);
+      oldItemsMap.set(pid, {
+        qty: (current?.qty || 0) + Number(it.quantity),
+        name: it.productName,
+        sku: it.sku,
+      });
+    }
+
+    const newItemsMap = new Map<string, { qty: number; name: string; sku: string; price: number }>();
+    for (const it of formattedItems) {
+      const pid = String(it.productId);
+      const current = newItemsMap.get(pid);
+      newItemsMap.set(pid, {
+        qty: (current?.qty || 0) + Number(it.quantity),
+        name: it.productName,
+        sku: it.sku,
+        price: Number(it.purchasePrice),
+      });
+    }
+
+    const allProductIds = new Set([...oldItemsMap.keys(), ...newItemsMap.keys()]);
+    for (const pid of allProductIds) {
+      const oldQty = oldItemsMap.get(pid)?.qty || 0;
+      const newQty = newItemsMap.get(pid)?.qty || 0;
+      const delta = newQty - oldQty;
+
+      if (delta !== 0) {
+        const prodIdx = store.products.findIndex((p) => String(p._id) === pid);
+        if (prodIdx !== -1) {
+          const prod = store.products[prodIdx];
+          const prev = Number(prod.availableQuantity || 0);
+          const next = Math.max(0, prev + delta);
+          prod.availableQuantity = next;
+          const newPrice = newItemsMap.get(pid)?.price;
+          if (newPrice && newPrice > 0) prod.purchasePrice = newPrice;
+
+          store.stockMovements.unshift({
+            _id: uid("mov"),
+            productId: prod._id,
+            productName: prod.name,
+            sku: prod.sku,
+            type: "adjustment",
+            quantity: delta,
+            previousQuantity: prev,
+            newQuantity: next,
+            referenceType: "purchase",
+            referenceNumber: purchase.purchaseNumber,
+            reason: `Purchase edit adjustment for ${purchase.purchaseNumber} (Qty changed from ${oldQty} to ${newQty})`,
+            unitCost: newPrice || prod.purchasePrice,
+            performedBy: user,
+            createdAt: new Date().toISOString(),
+          });
+        }
+      }
+    }
+
+    if (data.supplierName) purchase.supplierName = data.supplierName.trim();
+    if (data.supplierGstin !== undefined) purchase.supplierGstin = data.supplierGstin.trim().toUpperCase();
+    if (data.supplierPhone !== undefined) purchase.supplierPhone = data.supplierPhone.trim();
+    if (data.purchaseDate) purchase.purchaseDate = new Date(data.purchaseDate).toISOString();
+    purchase.items = formattedItems;
+    purchase.totalTaxable = totalTaxable;
+    purchase.totalTax = totalTax;
+    purchase.totalAmount = totalAmount;
+    if (data.notes !== undefined) purchase.notes = data.notes;
+    purchase.updatedAt = new Date().toISOString();
+
+    writeStore(store);
+    return purchase;
+  },
+
+  async deletePurchase(id: string, reason: string, user: { userId?: string; userName?: string }) {
+    if (!reason || !reason.trim()) {
+      throw new Error("Deletion reason is required");
+    }
+
+    if (await checkMongoConnection()) {
+      return await runInMongoTransaction(async (session) => {
+        const purchase = await Purchase.findById(id).session(session || null);
+        if (!purchase) throw new Error("Purchase not found");
+        if (purchase.status === "cancelled") {
+          throw new Error("Purchase is already cancelled/deleted");
+        }
+
+        for (const item of purchase.items) {
+          const prod = await Product.findById(item.productId).session(session || null);
+          if (prod) {
+            const prev = Number(prod.availableQuantity || 0);
+            const next = Math.max(0, prev - Number(item.quantity));
+            prod.availableQuantity = next;
+            await prod.save({ session });
+
+            await StockMovement.create(
+              [
+                {
+                  productId: prod._id,
+                  productName: prod.name,
+                  sku: prod.sku,
+                  type: "adjustment",
+                  quantity: -Number(item.quantity),
+                  previousQuantity: prev,
+                  newQuantity: next,
+                  referenceType: "purchase",
+                  referenceNumber: purchase.purchaseNumber,
+                  reason: `Purchase cancelled/deleted: ${reason.trim()}`,
+                  unitCost: Number(item.purchasePrice),
+                  performedBy: user,
+                },
+              ],
+              { session }
+            );
+          }
+        }
+
+        purchase.status = "cancelled";
+        purchase.cancelledAt = new Date();
+        purchase.cancelledBy = user;
+        purchase.cancelReason = reason.trim();
+        await purchase.save({ session });
+
+        return purchase.toObject();
+      });
+    }
+
+    const store = readStore();
+    const pIdx = store.purchases.findIndex((p) => String(p._id) === String(id));
+    if (pIdx === -1) throw new Error("Purchase not found");
+    const purchase = store.purchases[pIdx];
+    if (purchase.status === "cancelled") {
+      throw new Error("Purchase is already cancelled/deleted");
+    }
+
+    for (const item of purchase.items || []) {
+      const prodIdx = store.products.findIndex((p) => String(p._id) === String(item.productId));
+      if (prodIdx !== -1) {
+        const prod = store.products[prodIdx];
+        const prev = Number(prod.availableQuantity || 0);
+        const next = Math.max(0, prev - Number(item.quantity));
+        prod.availableQuantity = next;
+
+        store.stockMovements.unshift({
+          _id: uid("mov"),
+          productId: prod._id,
+          productName: prod.name,
+          sku: prod.sku,
+          type: "adjustment",
+          quantity: -Number(item.quantity),
+          previousQuantity: prev,
+          newQuantity: next,
+          referenceType: "purchase",
+          referenceNumber: purchase.purchaseNumber,
+          reason: `Purchase cancelled/deleted: ${reason.trim()}`,
+          unitCost: Number(item.purchasePrice),
+          performedBy: user,
+          createdAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    purchase.status = "cancelled";
+    purchase.cancelledAt = new Date().toISOString();
+    purchase.cancelledBy = user;
+    purchase.cancelReason = reason.trim();
+    purchase.updatedAt = new Date().toISOString();
+
+    writeStore(store);
+    return purchase;
+  },
+
   // --- 8. GST BILLING & INVOICE MANAGEMENT (CREATE, EDIT, CANCEL, SOFT DELETE) ---
   async createInvoice(payload: {
     customerId?: string;

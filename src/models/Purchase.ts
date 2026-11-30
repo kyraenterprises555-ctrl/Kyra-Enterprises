@@ -22,6 +22,12 @@ export interface IPurchase extends Document {
   totalAmount: number;
   status: "received" | "cancelled";
   notes?: string;
+  cancelledAt?: Date;
+  cancelledBy?: {
+    userId?: string;
+    userName?: string;
+  };
+  cancelReason?: string;
   createdBy: {
     userId?: string;
     userName?: string;
@@ -56,6 +62,12 @@ const PurchaseSchema = new Schema<IPurchase>(
     totalAmount: { type: Number, required: true },
     status: { type: String, enum: ["received", "cancelled"], default: "received" },
     notes: { type: String },
+    cancelledAt: { type: Date },
+    cancelledBy: {
+      userId: { type: String },
+      userName: { type: String },
+    },
+    cancelReason: { type: String },
     createdBy: {
       userId: { type: String },
       userName: { type: String, default: "Admin" },

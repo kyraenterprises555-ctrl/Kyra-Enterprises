@@ -481,10 +481,37 @@ export async function generateInvoicePdf(
   doc.setFontSize(7.5);
   doc.setTextColor(...navy);
   doc.text(`For ${sellerName}`, pageWidth - margin, endY + 6, { align: "right" });
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(6.2);
+  doc.setTextColor(16, 130, 80);
+  doc.text("[ Digitally Verified ]", pageWidth - margin, endY + 12, { align: "right" });
+
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(6.8);
+  doc.setFontSize(5.8);
   doc.setTextColor(...textMuted);
-  doc.text("Authorized Signatory", pageWidth - margin, endY + 19, { align: "right" });
+  doc.text("Computer Generated Invoice", pageWidth - margin, endY + 15.5, { align: "right" });
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(6.8);
+  doc.setTextColor(...navy);
+  doc.text("Authorized Signatory", pageWidth - margin, endY + 20, { align: "right" });
+
+  // Computer generated & verified bottom notice
+  const noticeY = Math.min(pageHeight - 6, endY + 26);
+  doc.setDrawColor(...borderCol);
+  doc.setLineWidth(0.2);
+  doc.line(margin, noticeY - 3, pageWidth - margin, noticeY - 3);
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(6.2);
+  doc.setTextColor(...textMuted);
+  doc.text(
+    "This bill is computer generated and verified by Kyra Enterprises. No physical signature is required.",
+    pageWidth / 2,
+    noticeY,
+    { align: "center" }
+  );
 
   if (action === "blob") {
     return doc.output("blob");
