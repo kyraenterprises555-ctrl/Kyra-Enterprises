@@ -3032,15 +3032,15 @@ export const DataService = {
     return { payment, invoice: normalizeInvoiceStatus(inv) };
   },
 
-  async getPayments(params?: { invoiceId?: string; customerId?: string }) {
+  async getPayments(params?: { invoiceId?: string; customerId?: string; includeVoided?: boolean }) {
     if (await checkMongoConnection()) {
-      const query: any = { status: { $ne: "voided" } };
+      const query: any = params?.includeVoided ? {} : { status: { $ne: "voided" } };
       if (params?.invoiceId) query.invoiceId = params.invoiceId;
       if (params?.customerId) query.customerId = params.customerId;
       return await Payment.find(query).sort({ paymentDate: -1, createdAt: -1 }).lean();
     }
     const store = readStore();
-    let list = store.payments.filter((p) => p.status !== "voided");
+    let list = params?.includeVoided ? store.payments : store.payments.filter((p) => p.status !== "voided");
     if (params?.invoiceId) {
       list = list.filter((p) => String(p.invoiceId) === String(params.invoiceId));
     }
@@ -3048,6 +3048,273 @@ export const DataService = {
       list = list.filter((p) => String(p.customerId) === String(params.customerId));
     }
     return list;
+  },
+
+  async voidPayment(
+    paymentId: string,
+    payload: {
+      voidReason: string;
+      user: { userId?: string; userName?: string; role?: string };
+    }
+  ) {
+    const cleanReason = (payload.voidReason || "").trim();
+    if (!cleanReason) {
+      throw new Error("A valid reason is required to void / delete a payment transaction.");
+    }
+
+    if (await checkMongoConnection()) {
+      const payment = await Payment.findById(paymentId);
+      if (!payment) throw new Error("Payment transaction not found.");
+      if (payment.status === "voided") {
+        throw new Error("This payment transaction is already voided.");
+      }
+
+      const inv = await Invoice.findById(payment.invoiceId);
+      if (!inv) throw new Error("Associated invoice not found.");
+
+      const voidedAmount = roundToTwo(Number(payment.amount || 0));
+
+      // Mark payment voided
+      payment.status = "voided";
+      payment.voidedAt = new Date();
+      payment.voidedBy = payload.user;
+      payment.voidReason = cleanReason;
+      await payment.save();
+
+      // Recalculate remaining non-voided payments for invoice
+      const activePayments = await Payment.find({
+        invoiceId: inv._id,
+        status: { $ne: "voided" },
+      });
+
+      const newTotalPaid = roundToTwo(
+        activePayments.reduce((s, p) => s + Number(p.amount || 0), 0)
+      );
+      const newRemaining = roundToTwo(Math.max(0, Number(inv.grandTotal || 0) - newTotalPaid));
+
+      const isPastDue =
+        newRemaining > 0 &&
+        inv.dueDate &&
+        new Date(inv.dueDate).getTime() < new Date().setHours(0, 0, 0, 0);
+
+      inv.amountPaid = newTotalPaid;
+      inv.balanceDue = newRemaining;
+      inv.paymentStatus =
+        newRemaining === 0
+          ? "paid"
+          : newTotalPaid > 0
+          ? isPastDue
+            ? "overdue"
+            : "partial"
+          : isPastDue
+          ? "overdue"
+          : "unpaid";
+
+      // Remove from invoice payments snapshot
+      inv.payments = (inv.payments || []).filter(
+        (p: any) =>
+          String(p.paymentId) !== String(payment._id) &&
+          String(p._id) !== String(payment._id)
+      );
+      await inv.save();
+
+      // Recalculate Customer balance & totalPaid
+      if (inv.customerId) {
+        const cust = await Customer.findById(inv.customerId);
+        if (cust) {
+          cust.balance = roundToTwo(Math.max(0, Number(cust.balance || 0) + voidedAmount));
+          cust.totalPaid = roundToTwo(Math.max(0, Number(cust.totalPaid || 0) - voidedAmount));
+          await cust.save();
+        }
+      }
+
+      // Reactivate or update Payment Reminders
+      if (newRemaining > 0) {
+        const rem = await PaymentReminder.findOne({ invoiceId: inv._id });
+        if (rem) {
+          rem.status = "active";
+          rem.remainingBalance = newRemaining;
+          rem.amountPaid = newTotalPaid;
+          rem.completedAt = undefined;
+          rem.stoppedReason = undefined;
+          const now = new Date();
+          if (!rem.nextReminderDate || new Date(rem.nextReminderDate).getTime() < now.getTime()) {
+            rem.nextReminderDate = now;
+          }
+          await rem.save();
+        } else {
+          const due = new Date(inv.dueDate || inv.invoiceDate || Date.now());
+          await PaymentReminder.create({
+            invoiceId: inv._id,
+            invoiceNumber: inv.invoiceNumber,
+            customerId: inv.customerId,
+            customerName: inv.customer?.name || "Customer",
+            customerPhone: inv.customer?.phone || "",
+            customerEmail: inv.customer?.email || "",
+            status: "active",
+            intervalDays: 4,
+            startDate: new Date(inv.invoiceDate || Date.now()),
+            dueDate: due,
+            nextReminderDate: new Date(),
+            reminderCount: 0,
+            invoiceTotal: Number(inv.grandTotal || 0),
+            amountPaid: newTotalPaid,
+            remainingBalance: newRemaining,
+            channels: ["in_app", "email"],
+          });
+        }
+      } else {
+        await PaymentReminder.findOneAndUpdate(
+          { invoiceId: inv._id },
+          {
+            $set: {
+              status: "completed",
+              amountPaid: newTotalPaid,
+              remainingBalance: 0,
+              completedAt: new Date(),
+              stoppedReason: "Full payment received — balance is ₹0",
+            },
+          }
+        );
+      }
+
+      return {
+        payment: payment.toObject(),
+        invoice: normalizeInvoiceStatus(inv.toObject()),
+        recalculated: {
+          voidedAmount,
+          newTotalPaid,
+          newRemaining,
+        },
+      };
+    }
+
+    // Local store execution
+    const store = readStore();
+    const pIdx = store.payments.findIndex((p) => String(p._id) === String(paymentId));
+    if (pIdx === -1) throw new Error("Payment transaction not found.");
+    const existingPayment = store.payments[pIdx];
+    if (existingPayment.status === "voided") {
+      throw new Error("This payment transaction is already voided.");
+    }
+
+    const voidedAmount = roundToTwo(Number(existingPayment.amount || 0));
+    store.payments[pIdx] = {
+      ...existingPayment,
+      status: "voided",
+      voidedAt: new Date().toISOString(),
+      voidedBy: payload.user,
+      voidReason: cleanReason,
+    };
+
+    const invIdx = store.invoices.findIndex(
+      (i) => String(i._id) === String(existingPayment.invoiceId)
+    );
+    let updatedInv: any = null;
+    if (invIdx !== -1) {
+      const inv = store.invoices[invIdx];
+      const activePayments = store.payments.filter(
+        (p) => String(p.invoiceId) === String(inv._id) && p.status !== "voided"
+      );
+      const newTotalPaid = roundToTwo(
+        activePayments.reduce((s, p) => s + Number(p.amount || 0), 0)
+      );
+      const newRemaining = roundToTwo(Math.max(0, Number(inv.grandTotal || 0) - newTotalPaid));
+
+      const isPastDue =
+        newRemaining > 0 &&
+        inv.dueDate &&
+        new Date(inv.dueDate).getTime() < new Date().setHours(0, 0, 0, 0);
+
+      inv.amountPaid = newTotalPaid;
+      inv.balanceDue = newRemaining;
+      inv.paymentStatus =
+        newRemaining === 0
+          ? "paid"
+          : newTotalPaid > 0
+          ? isPastDue
+            ? "overdue"
+            : "partial"
+          : isPastDue
+          ? "overdue"
+          : "unpaid";
+
+      inv.payments = (inv.payments || []).filter(
+        (p: any) =>
+          String(p.paymentId) !== String(paymentId) &&
+          String(p._id) !== String(paymentId)
+      );
+      updatedInv = inv;
+
+      // Update customer
+      if (inv.customerId) {
+        const cIdx = store.customers.findIndex((c) => String(c._id) === String(inv.customerId));
+        if (cIdx !== -1) {
+          store.customers[cIdx].balance = roundToTwo(
+            Math.max(0, Number(store.customers[cIdx].balance || 0) + voidedAmount)
+          );
+          store.customers[cIdx].totalPaid = roundToTwo(
+            Math.max(0, Number(store.customers[cIdx].totalPaid || 0) - voidedAmount)
+          );
+        }
+      }
+
+      // Update reminders
+      const rIdx = store.paymentReminders.findIndex((r) => String(r.invoiceId) === String(inv._id));
+      if (newRemaining > 0) {
+        if (rIdx !== -1) {
+          store.paymentReminders[rIdx] = {
+            ...store.paymentReminders[rIdx],
+            status: "active",
+            remainingBalance: newRemaining,
+            amountPaid: newTotalPaid,
+            completedAt: undefined,
+            stoppedReason: undefined,
+            nextReminderDate: new Date().toISOString(),
+          };
+        } else {
+          const due = new Date(inv.dueDate || inv.invoiceDate || Date.now());
+          store.paymentReminders.unshift({
+            _id: uid("rem"),
+            invoiceId: inv._id,
+            invoiceNumber: inv.invoiceNumber,
+            customerId: inv.customerId,
+            customerName: inv.customer?.name || "Customer",
+            customerPhone: inv.customer?.phone || "",
+            customerEmail: inv.customer?.email || "",
+            status: "active",
+            intervalDays: 4,
+            startDate: new Date(inv.invoiceDate || Date.now()).toISOString(),
+            dueDate: due.toISOString(),
+            nextReminderDate: new Date().toISOString(),
+            reminderCount: 0,
+            invoiceTotal: Number(inv.grandTotal || 0),
+            amountPaid: newTotalPaid,
+            remainingBalance: newRemaining,
+            channels: ["in_app", "email"],
+            createdAt: new Date().toISOString(),
+          });
+        }
+      } else if (rIdx !== -1) {
+        store.paymentReminders[rIdx] = {
+          ...store.paymentReminders[rIdx],
+          status: "completed",
+          amountPaid: newTotalPaid,
+          remainingBalance: 0,
+          completedAt: new Date().toISOString(),
+          stoppedReason: "Full payment received — balance is ₹0",
+        };
+      }
+    }
+
+    writeStore(store);
+    return {
+      payment: store.payments[pIdx],
+      invoice: updatedInv ? normalizeInvoiceStatus(updatedInv) : null,
+      recalculated: {
+        voidedAmount,
+      },
+    };
   },
 
   // --- 10. AUTOMATIC PAYMENT REMINDER SYSTEM ---

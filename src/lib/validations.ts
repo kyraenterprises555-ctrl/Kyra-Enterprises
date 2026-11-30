@@ -191,3 +191,7 @@ export const recordPaymentSchema = z.object({
   notes: z.string().optional().default(""),
   idempotencyKey: z.string().optional(),
 });
+
+export const voidPaymentSchema = z.object({
+  voidReason: z.string().trim().min(3, "Reason for payment deletion / voiding is required (minimum 3 characters)"),
+});

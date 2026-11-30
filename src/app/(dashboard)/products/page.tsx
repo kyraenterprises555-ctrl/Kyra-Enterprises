@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Package,
   Plus,
@@ -17,17 +18,25 @@ import {
   FolderPlus,
   Scan,
   X,
+  CheckCircle2,
+  Sparkles,
+  FileText,
+  Check,
+  ExternalLink,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import { KyraSwitch } from "@/components/ui/kyra-ui";
 import { toggleProductActiveAction } from "@/actions/enterprise-actions";
+import { suggestVerifiedHsnAndGst, generateUniqueSku } from "@/lib/hsn-lookup";
 import { toast } from "sonner";
 
 const GST_SLABS = [0, 3, 5, 12, 18, 28];
 const UOM_OPTIONS = ["PCS", "NOS", "BOX", "SET", "PKT", "KG", "MTR", "LTR", "PAIR"];
 
 export default function ProductsPage() {
+  const router = useRouter();
   const [products, setProducts] = useState<any[]>([]);
+  const [allCatalogProducts, setAllCatalogProducts] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -55,6 +64,19 @@ export default function ProductsPage() {
   const [deleting, setDeleting] = useState(false);
   const [isScanningActive, setIsScanningActive] = useState(false);
   const rfidInputRef = useRef<HTMLInputElement>(null);
+
+  // Search existing products & Autocomplete state in Add Product Modal
+  const [modalSearchQuery, setModalSearchQuery] = useState("");
+  const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState(false);
+  const [existingProductSelected, setExistingProductSelected] = useState<any>(null);
+  const [hsnSuggestion, setHsnSuggestion] = useState<{
+    hsnCode: string;
+    gstRate: number;
+    categoryName: string;
+    matchedRule: string;
+    description: string;
+  } | null>(null);
+  const [hsnConfirmedByUser, setHsnConfirmedByUser] = useState(false);
 
   const [formData, setFormData] = useState({
     name: "",
@@ -95,6 +117,7 @@ export default function ProductsPage() {
       }
       if (summaryData.success && Array.isArray(summaryData.products)) {
         const all = summaryData.products;
+        setAllCatalogProducts(all);
         setAllMetrics({
           total: all.length,
           lowStock: all.filter((p: any) => Number(p.availableQuantity) <= Number(p.minStockAlert ?? 5)).length,
@@ -128,7 +151,78 @@ export default function ProductsPage() {
     fetchProducts();
   }, [search, selectedCategory, statusFilter, page, pageSize]);
 
+  const matchingModalProducts = useMemo(() => {
+    if (!modalSearchQuery.trim()) return [];
+    const q = modalSearchQuery.toLowerCase().trim();
+    return allCatalogProducts
+      .filter((p) => {
+        const matchName = p.name && p.name.toLowerCase().includes(q);
+        const matchSku = p.sku && p.sku.toLowerCase().includes(q);
+        const matchHsn = p.hsnCode && String(p.hsnCode).toLowerCase().includes(q);
+        const matchBarcode = p.barcode && String(p.barcode).toLowerCase().includes(q);
+        return matchName || matchSku || matchHsn || matchBarcode;
+      })
+      .slice(0, 10);
+  }, [allCatalogProducts, modalSearchQuery]);
+
+  const handleSelectExistingProduct = (p: any) => {
+    setExistingProductSelected(p);
+    setSelectedProduct(p);
+    setFormData({
+      name: p.name,
+      sku: p.sku,
+      barcode: p.barcode || "",
+      categoryName: p.categoryName || "General",
+      description: p.description || "",
+      uom: p.uom || "PCS",
+      sellingPrice: String(p.sellingPrice ?? ""),
+      purchasePrice: String(p.purchasePrice ?? ""),
+      availableQuantity: String(p.availableQuantity ?? 0),
+      minStockAlert: String(p.minStockAlert ?? 5),
+      gstRate: String(p.gstRate ?? 18),
+      hsnCode: p.hsnCode || "",
+      isActive: p.isActive !== false,
+    });
+    setHsnSuggestion(null);
+    setModalSearchQuery("");
+    setIsSearchDropdownOpen(false);
+    toast.success(`Loaded existing product: "${p.name}" (${p.sku})`);
+  };
+
+  const handleProductNameInput = (nameVal: string) => {
+    setFormData((prev) => {
+      const updated = { ...prev, name: nameVal };
+      if (!existingProductSelected && !isEditOpen) {
+        const existingSkus = allCatalogProducts.map((p) => p.sku);
+        updated.sku = generateUniqueSku(nameVal, existingSkus);
+
+        const suggestion = suggestVerifiedHsnAndGst(nameVal, updated.categoryName);
+        if (suggestion) {
+          setHsnSuggestion(suggestion);
+          updated.hsnCode = suggestion.hsnCode;
+          updated.gstRate = String(suggestion.gstRate);
+          if (
+            !updated.categoryName ||
+            updated.categoryName === "General" ||
+            updated.categoryName === "Electrical Appliances"
+          ) {
+            updated.categoryName = suggestion.categoryName;
+          }
+        } else {
+          setHsnSuggestion(null);
+        }
+      }
+      return updated;
+    });
+  };
+
   const resetForm = () => {
+    setExistingProductSelected(null);
+    setSelectedProduct(null);
+    setModalSearchQuery("");
+    setIsSearchDropdownOpen(false);
+    setHsnSuggestion(null);
+    setHsnConfirmedByUser(false);
     setFormData({
       name: "",
       sku: "",
@@ -148,6 +242,8 @@ export default function ProductsPage() {
 
   const openEdit = (p: any) => {
     setSelectedProduct(p);
+    setExistingProductSelected(p);
+    setHsnSuggestion(null);
     setFormData({
       name: p.name,
       sku: p.sku,
@@ -170,8 +266,10 @@ export default function ProductsPage() {
     e.preventDefault();
     try {
       setSubmitting(true);
-      const url = isEditOpen && selectedProduct ? `/api/products/${selectedProduct._id}` : "/api/products";
-      const method = isEditOpen ? "PUT" : "POST";
+      const isExisting = isEditOpen || existingProductSelected !== null;
+      const targetId = isEditOpen ? selectedProduct?._id : existingProductSelected?._id;
+      const url = isExisting && targetId ? `/api/products/${targetId}` : "/api/products";
+      const method = isExisting ? "PUT" : "POST";
 
       const payload: Record<string, any> = {
         ...formData,
@@ -180,7 +278,7 @@ export default function ProductsPage() {
         minStockAlert: Number(formData.minStockAlert),
         gstRate: Number(formData.gstRate),
       };
-      if (!isEditOpen) {
+      if (!isExisting) {
         payload.availableQuantity = Number(formData.availableQuantity || 0);
       } else {
         delete payload.availableQuantity;
@@ -194,10 +292,13 @@ export default function ProductsPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save product");
 
-      toast.success(isEditOpen ? "Product updated successfully" : "Product added to Kyra Enterprises catalog");
+      toast.success(
+        isExisting
+          ? `Product "${formData.name}" updated successfully`
+          : `New product "${formData.name}" created with SKU ${formData.sku}`
+      );
       setIsAddOpen(false);
       setIsEditOpen(false);
-      setSelectedProduct(null);
       resetForm();
       fetchProducts();
       fetchCategories();
@@ -619,6 +720,178 @@ export default function ProductsPage() {
             </div>
 
             <form onSubmit={handleSaveProduct} className="space-y-4 text-xs">
+              {/* 1. Prominent Search Existing Product Input (Top of Modal) */}
+              <div className="p-3.5 bg-slate-50/80 rounded-xl border border-slate-200 relative">
+                <label className="block font-bold text-slate-800 mb-1 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-emerald-800">
+                    <Search className="w-3.5 h-3.5" />
+                    <span>Search Existing Products from Database</span>
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-normal">
+                    Search by Name, SKU, HSN, or Barcode
+                  </span>
+                </label>
+
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={modalSearchQuery}
+                    onChange={(e) => {
+                      setModalSearchQuery(e.target.value);
+                      setIsSearchDropdownOpen(true);
+                    }}
+                    onFocus={() => {
+                      if (modalSearchQuery.trim()) setIsSearchDropdownOpen(true);
+                    }}
+                    placeholder="Start typing product name, SKU, HSN code, or scan barcode..."
+                    className="w-full pl-9 pr-9 py-2 bg-white border border-emerald-500/40 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 font-medium"
+                  />
+                  {modalSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalSearchQuery("");
+                        setIsSearchDropdownOpen(false);
+                      }}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Autocomplete Suggestions List */}
+                {isSearchDropdownOpen && modalSearchQuery.trim() && (
+                  <div className="absolute left-3.5 right-3.5 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-2xl z-50 max-h-64 overflow-y-auto divide-y divide-slate-100">
+                    {matchingModalProducts.length === 0 ? (
+                      <div className="p-3 text-center text-slate-500">
+                        <p className="font-semibold text-slate-700">No matching existing product found</p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          You can continue typing to create &quot;{modalSearchQuery}&quot; as a new catalog item.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleProductNameInput(modalSearchQuery);
+                            setIsSearchDropdownOpen(false);
+                            setModalSearchQuery("");
+                          }}
+                          className="mt-2 px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] font-semibold inline-flex items-center gap-1"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Use &quot;{modalSearchQuery}&quot; as Product Name</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider grid grid-cols-12 gap-2">
+                          <span className="col-span-5">Product Name</span>
+                          <span className="col-span-2">SKU</span>
+                          <span className="col-span-2">HSN</span>
+                          <span className="col-span-2 text-right">Selling Price</span>
+                          <span className="col-span-1 text-right">Stock</span>
+                        </div>
+                        {matchingModalProducts.map((p) => (
+                          <button
+                            key={p._id}
+                            type="button"
+                            onClick={() => handleSelectExistingProduct(p)}
+                            className="w-full px-3 py-2 text-left hover:bg-emerald-50/70 transition-colors grid grid-cols-12 gap-2 items-center text-xs group"
+                          >
+                            <div className="col-span-5 min-w-0">
+                              <div className="font-semibold text-slate-900 group-hover:text-emerald-700 truncate">
+                                {p.name}
+                              </div>
+                              <div className="text-[10px] text-slate-400 truncate">{p.categoryName}</div>
+                            </div>
+                            <span className="col-span-2 font-mono text-[11px] text-slate-600 truncate">
+                              {p.sku}
+                            </span>
+                            <span className="col-span-2 font-mono text-[11px] text-slate-600 truncate">
+                              {p.hsnCode || "-"}
+                            </span>
+                            <span className="col-span-2 text-right font-mono font-bold text-emerald-600 truncate">
+                              {formatCurrency(p.sellingPrice)}
+                            </span>
+                            <span className="col-span-1 text-right font-mono font-semibold text-slate-700">
+                              {p.availableQuantity}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Existing Product Selected Banner */}
+              {existingProductSelected && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-bold text-emerald-900 text-xs">
+                        Existing Product Selected: {existingProductSelected.name}
+                      </div>
+                      <div className="text-[11px] text-emerald-800">
+                        SKU: <span className="font-mono font-semibold">{existingProductSelected.sku}</span> &bull; Available Stock: <span className="font-semibold">{existingProductSelected.availableQuantity} {existingProductSelected.uom}</span> &bull; HSN: <span className="font-mono">{existingProductSelected.hsnCode}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        router.push(`/invoices/new?productId=${existingProductSelected._id}`);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg text-xs font-semibold shadow-xs"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Add to Invoice</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={resetForm}
+                      className="px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-200/60 rounded-lg font-medium"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Verified HSN Mapping Suggestion Banner */}
+              {!existingProductSelected && hsnSuggestion && (
+                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2">
+                      <Sparkles className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-bold text-blue-950">
+                          Verified GST Classification: HSN {hsnSuggestion.hsnCode} &bull; {hsnSuggestion.gstRate}% GST
+                        </div>
+                        <div className="text-[11px] text-blue-800 mt-0.5">
+                          {hsnSuggestion.description} &bull; <span className="font-medium text-blue-900">{hsnSuggestion.matchedRule}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setHsnConfirmedByUser(true)}
+                      className={`shrink-0 px-2.5 py-1 rounded text-[11px] font-semibold transition-colors flex items-center gap-1 ${
+                        hsnConfirmedByUser
+                          ? "bg-blue-600 text-white"
+                          : "bg-blue-200 text-blue-900 hover:bg-blue-300"
+                      }`}
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>{hsnConfirmedByUser ? "HSN Confirmed" : "Confirm HSN"}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2">
                   <label className="block font-semibold text-slate-700 mb-1">Product Name *</label>
@@ -626,14 +899,16 @@ export default function ProductsPage() {
                     type="text"
                     required
                     value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                    onChange={(e) => handleProductNameInput(e.target.value)}
                     placeholder="e.g. Bajaj Ceiling Fan 1200mm"
                     className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">SKU (Unique) *</label>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    SKU (Unique) * {!existingProductSelected && !isEditOpen && <span className="text-[10px] text-emerald-600 font-normal">(Auto-generated)</span>}
+                  </label>
                   <input
                     type="text"
                     required
@@ -647,7 +922,9 @@ export default function ProductsPage() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">HSN Code *</label>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    HSN Code * {hsnSuggestion && <span className="text-[10px] text-blue-600 font-normal">(Verified suggestion)</span>}
+                  </label>
                   <input
                     type="text"
                     required
@@ -814,22 +1091,26 @@ export default function ProductsPage() {
 
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Available Quantity {isEditOpen ? "(Managed via Inventory)" : "*"}
+                    Available Quantity {existingProductSelected || isEditOpen ? "(Existing Catalog Stock)" : "*"}
                   </label>
                   <input
                     type="number"
                     min="0"
-                    required={!isEditOpen}
-                    disabled={isEditOpen}
+                    required={!existingProductSelected && !isEditOpen}
+                    disabled={Boolean(existingProductSelected || isEditOpen)}
                     value={formData.availableQuantity}
                     onChange={(e) =>
                       setFormData({ ...formData, availableQuantity: e.target.value })
                     }
-                    className={`w-full ${isEditOpen ? "bg-slate-100 text-slate-500 cursor-not-allowed" : "bg-slate-50 text-slate-900"} border border-slate-300 rounded-lg px-3 py-2 font-mono focus:outline-none focus:border-emerald-500`}
+                    className={`w-full ${
+                      existingProductSelected || isEditOpen
+                        ? "bg-slate-100 text-slate-500 cursor-not-allowed"
+                        : "bg-slate-50 text-slate-900"
+                    } border border-slate-300 rounded-lg px-3 py-2 font-mono focus:outline-none focus:border-emerald-500`}
                   />
-                  {isEditOpen && (
+                  {(existingProductSelected || isEditOpen) && (
                     <p className="text-[10px] text-slate-400 mt-0.5">
-                      To adjust stock, use the dedicated Inventory Stock Adjustment tool.
+                      Existing warehouse stock is preserved. Use Stock Adjustment to update counts.
                     </p>
                   )}
                 </div>
@@ -881,7 +1162,7 @@ export default function ProductsPage() {
                   onClick={() => {
                     setIsAddOpen(false);
                     setIsEditOpen(false);
-                    setSelectedProduct(null);
+                    resetForm();
                   }}
                   className="px-4 py-2 font-semibold text-slate-600 hover:bg-slate-100 rounded-lg"
                 >
@@ -890,9 +1171,13 @@ export default function ProductsPage() {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg disabled:opacity-50"
+                  className="px-5 py-2 font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg disabled:opacity-50 inline-flex items-center gap-1.5"
                 >
-                  {submitting ? "Saving..." : isEditOpen ? "Save Changes" : "Create Product"}
+                  {submitting
+                    ? "Saving..."
+                    : existingProductSelected || isEditOpen
+                    ? "Save Changes to Catalog"
+                    : "Create New Product"}
                 </button>
               </div>
             </form>

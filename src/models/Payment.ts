@@ -20,6 +20,13 @@ export interface IPayment extends Document {
     userId?: string;
     userName?: string;
   };
+  voidedAt?: Date;
+  voidedBy?: {
+    userId?: string;
+    userName?: string;
+    role?: string;
+  };
+  voidReason?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -53,6 +60,13 @@ const PaymentSchema = new Schema<IPayment>(
       userId: { type: String },
       userName: { type: String, default: "Admin" },
     },
+    voidedAt: { type: Date },
+    voidedBy: {
+      userId: { type: String },
+      userName: { type: String },
+      role: { type: String },
+    },
+    voidReason: { type: String, trim: true },
   },
   { timestamps: true }
 );

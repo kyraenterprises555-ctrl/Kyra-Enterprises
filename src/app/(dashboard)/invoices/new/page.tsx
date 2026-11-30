@@ -15,6 +15,7 @@ import {
   Search,
   Calendar,
   Scan,
+  X,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import {
@@ -43,6 +44,7 @@ function BillingEngineContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const preselectedCustId = searchParams.get("customerId");
+  const preselectedProductId = searchParams.get("productId");
 
   const [settings, setSettings] = useState<any>(null);
   const [customers, setCustomers] = useState<any[]>([]);
@@ -131,21 +133,24 @@ function BillingEngineContent() {
 
         if (pData.success) {
           setProducts(pData.products);
-          const inStockProd = pData.products.find((p: any) => p.availableQuantity > 0);
-          if (inStockProd) {
+          const targetProd = preselectedProductId
+            ? pData.products.find((p: any) => String(p._id) === String(preselectedProductId))
+            : pData.products.find((p: any) => p.availableQuantity > 0);
+
+          if (targetProd) {
             setItems([
               {
-                productId: inStockProd._id,
-                name: inStockProd.name,
-                sku: inStockProd.sku,
-                hsnCode: inStockProd.hsnCode,
-                uom: inStockProd.uom,
-                availableStock: inStockProd.availableQuantity,
-                rate: inStockProd.sellingPrice,
+                productId: targetProd._id,
+                name: targetProd.name,
+                sku: targetProd.sku,
+                hsnCode: targetProd.hsnCode,
+                uom: targetProd.uom,
+                availableStock: targetProd.availableQuantity,
+                rate: targetProd.sellingPrice,
                 quantity: 1,
                 discount: 0,
                 discountPercent: 0,
-                gstRate: inStockProd.gstRate,
+                gstRate: targetProd.gstRate,
               },
             ]);
           }
@@ -574,61 +579,86 @@ function BillingEngineContent() {
             <h2 className="text-sm font-bold text-slate-900">Product Line Items &amp; GST Slab</h2>
           </div>
 
-          {/* Quick Search by Name or SKU */}
+          {/* Quick Search by Name, SKU, HSN, or Barcode */}
           <div className="flex items-center gap-2 w-full md:w-auto relative">
-            <div className="relative w-full md:w-80">
+            <div className="relative w-full md:w-[360px]">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={productQuery}
                 onChange={(e) => setProductQuery(e.target.value)}
                 onKeyDown={handleProductSearchKeyDown}
-                placeholder="Scan RFID / Barcode, or search Name / SKU..."
+                placeholder="Search Product Name, SKU, HSN, or Barcode..."
                 className="w-full pl-9 pr-8 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
               />
-              {!productQuery && (
+              {productQuery ? (
+                <button
+                  type="button"
+                  onClick={() => setProductQuery("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              ) : (
                 <span
-                  title="RFID Scanner Ready (Keyboard Wedge)"
+                  title="RFID / Barcode Scanner Ready (Keyboard Wedge)"
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-emerald-600 transition-colors"
                 >
                   <Scan className="w-3.5 h-3.5 text-emerald-600/70" />
                 </span>
               )}
               {filteredQuickProducts.length > 0 && (
-                <div className="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-30 max-h-60 overflow-y-auto divide-y divide-slate-100 text-xs">
-                  {filteredQuickProducts.map((p) => (
-                    <button
-                      type="button"
-                      key={p._id}
-                      onClick={() => addProductToInvoice(p)}
-                      className="w-full p-2.5 text-left hover:bg-emerald-50 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-semibold text-slate-900 truncate">{p.name}</div>
-                        <div className="text-[10px] font-mono text-slate-500 flex items-center gap-1.5 flex-wrap">
-                          <span>SKU: {p.sku}</span>
-                          <span>&bull;</span>
-                          <span>HSN: {p.hsnCode}</span>
-                          {p.barcode && (
-                            <>
-                              <span>&bull;</span>
-                              <span className="text-emerald-700 font-semibold">RFID: {p.barcode}</span>
-                            </>
-                          )}
-                          <span>&bull;</span>
-                          <span>GST: {p.gstRate}%</span>
+                <div className="absolute left-0 md:left-auto md:right-0 mt-1 w-full md:w-[650px] bg-white border border-slate-200 rounded-xl shadow-2xl z-30 max-h-72 overflow-y-auto divide-y divide-slate-100 text-xs">
+                  <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider grid grid-cols-12 gap-2">
+                    <span className="col-span-5">Product Name</span>
+                    <span className="col-span-2">SKU</span>
+                    <span className="col-span-2">HSN</span>
+                    <span className="col-span-2 text-right">Selling Price</span>
+                    <span className="col-span-1 text-right">Stock</span>
+                  </div>
+                  {filteredQuickProducts.map((p) => {
+                    const isOutOfStock = Number(p.availableQuantity || 0) <= 0;
+                    return (
+                      <button
+                        type="button"
+                        key={p._id}
+                        onClick={() => addProductToInvoice(p)}
+                        className={`w-full px-3 py-2 text-left hover:bg-emerald-50/70 transition-colors grid grid-cols-12 gap-2 items-center text-xs group ${
+                          isOutOfStock ? "opacity-60 bg-slate-50/50" : ""
+                        }`}
+                      >
+                        <div className="col-span-5 min-w-0">
+                          <div className="font-semibold text-slate-900 group-hover:text-emerald-700 truncate">
+                            {p.name}
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate flex items-center gap-1">
+                            <span>{p.categoryName}</span>
+                            {p.barcode && <span>&bull; RFID: {p.barcode}</span>}
+                          </div>
                         </div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <div className="font-mono font-bold text-emerald-700">
+                        <span className="col-span-2 font-mono text-[11px] text-slate-600 truncate">
+                          {p.sku}
+                        </span>
+                        <span className="col-span-2 font-mono text-[11px] text-slate-600 truncate">
+                          {p.hsnCode || "-"}
+                        </span>
+                        <span className="col-span-2 text-right font-mono font-bold text-emerald-600 truncate">
                           {formatCurrency(p.sellingPrice)}
-                        </div>
-                        <div className="text-[10px] text-slate-500">
-                          Stock: {p.availableQuantity} {p.uom}
-                        </div>
-                      </div>
-                    </button>
-                  ))}
+                        </span>
+                        <span
+                          className={`col-span-1 text-right font-mono font-bold text-[11px] ${
+                            isOutOfStock
+                              ? "text-red-500"
+                              : Number(p.availableQuantity) <= 5
+                              ? "text-amber-600"
+                              : "text-slate-700"
+                          }`}
+                        >
+                          {p.availableQuantity}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>

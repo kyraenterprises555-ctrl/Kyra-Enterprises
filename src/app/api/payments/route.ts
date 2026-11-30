@@ -9,7 +9,8 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const invoiceId = searchParams.get("invoiceId") || undefined;
     const customerId = searchParams.get("customerId") || undefined;
-    const payments = await DataService.getPayments({ invoiceId, customerId });
+    const includeVoided = searchParams.get("includeVoided") === "true";
+    const payments = await DataService.getPayments({ invoiceId, customerId, includeVoided });
     return NextResponse.json({ success: true, payments });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Failed to fetch payments";
