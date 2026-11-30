@@ -18,6 +18,9 @@ export interface ICustomer extends Document {
   balance: number;
   remindersEnabled: boolean;
   isActive: boolean;
+  isDeleted?: boolean;
+  deletedAt?: Date;
+  deletedBy?: any;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -43,6 +46,9 @@ const CustomerSchema = new Schema<ICustomer>(
     balance: { type: Number, default: 0, index: true },
     remindersEnabled: { type: Boolean, default: true },
     isActive: { type: Boolean, default: true, index: true },
+    isDeleted: { type: Boolean, default: false, index: true },
+    deletedAt: { type: Date },
+    deletedBy: { type: Schema.Types.Mixed },
   },
   { timestamps: true }
 );

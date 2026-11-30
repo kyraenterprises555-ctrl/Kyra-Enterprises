@@ -52,10 +52,47 @@ export async function POST(request: Request) {
     }
 
     if (body.action === "toggle_status" && body.reminderId) {
-      const updated = await DataService.updateReminderSchedule(body.reminderId, {
-        status: body.status === "paused" ? "paused" : "active",
-      });
+      const targetStatus =
+        body.status === "paused"
+          ? "paused"
+          : body.status === "cancelled"
+          ? "cancelled"
+          : "active";
+      const patch: any = { status: targetStatus };
+      if (body.status === "active") {
+        patch.stoppedReason = "";
+      } else if (body.reason) {
+        patch.stoppedReason = body.reason;
+      }
+      const updated = await DataService.updateReminderSchedule(body.reminderId, patch);
       return NextResponse.json({ success: true, reminder: updated });
+    }
+
+    if ((body.action === "cancel" || body.action === "cancel_schedule") && body.reminderId) {
+      const reason = (body.reason || "Cancelled by user").trim();
+      const updated = await DataService.updateReminderSchedule(body.reminderId, {
+        status: "cancelled",
+        stoppedReason: reason,
+      });
+
+      await recordAuditLog({
+        action: "PAYMENT_REMINDER_CANCELLED",
+        entity: "PaymentReminder",
+        entityId: body.reminderId,
+        performedBy: { userId: user.userId, userName: user.name, role: user.role },
+        details: {
+          invoiceId: updated?.invoiceId,
+          invoiceNumber: updated?.invoiceNumber,
+          customerName: updated?.customerName,
+          reason,
+        },
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: `Payment reminder schedule for invoice ${updated?.invoiceNumber || ""} cancelled`,
+        reminder: updated,
+      });
     }
 
     return NextResponse.json({ error: "Invalid reminder action" }, { status: 400 });

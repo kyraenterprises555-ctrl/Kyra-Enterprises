@@ -109,3 +109,36 @@ export async function triggerManualReminderCycleAction(invoiceId?: string) {
   revalidatePath("/payment-reminders");
   return { success: true, summary };
 }
+
+export async function cancelPaymentReminderScheduleAction(reminderId: string, reason?: string) {
+  const user = await getCurrentUser();
+  if (!user) {
+    return { success: false, error: "Unauthorized" };
+  }
+
+  const cleanReason = (reason || "Cancelled by user").trim();
+  const updated = await DataService.updateReminderSchedule(reminderId, {
+    status: "cancelled",
+    stoppedReason: cleanReason,
+  });
+
+  if (!updated) {
+    return { success: false, error: "Reminder schedule not found" };
+  }
+
+  await recordAuditLog({
+    action: "PAYMENT_REMINDER_CANCELLED",
+    entity: "PaymentReminder",
+    entityId: reminderId,
+    performedBy: { userId: user.userId, userName: user.name, role: user.role },
+    details: {
+      invoiceId: updated.invoiceId,
+      invoiceNumber: updated.invoiceNumber,
+      customerName: updated.customerName,
+      reason: cleanReason,
+    },
+  });
+
+  revalidatePath("/payment-reminders");
+  return { success: true, reminder: updated };
+}

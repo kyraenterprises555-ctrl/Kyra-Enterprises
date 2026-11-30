@@ -1009,6 +1009,7 @@ export const DataService = {
           search
             ? {
                 isActive: true,
+                isDeleted: { $ne: true },
                 $or: [
                   { name: { $regex: search, $options: "i" } },
                   { phone: { $regex: search, $options: "i" } },
@@ -1016,13 +1017,13 @@ export const DataService = {
                   { gstin: { $regex: search, $options: "i" } },
                 ],
               }
-            : { isActive: true }
+            : { isActive: true, isDeleted: { $ne: true } }
         )
           .sort({ createdAt: -1 })
           .lean()
       : (() => {
           const store = readStore();
-          let list = store.customers.filter((c) => c.isActive !== false);
+          let list = store.customers.filter((c) => c.isActive !== false && !c.isDeleted);
           if (search) {
             const q = search.toLowerCase();
             list = list.filter(
@@ -1120,6 +1121,61 @@ export const DataService = {
       return store.customers[idx];
     }
     return null;
+  },
+
+  async deleteCustomer(id: string, user?: { userId?: string; userName?: string }) {
+    if (await checkMongoConnection()) {
+      const cust = await Customer.findById(id).lean();
+      if (!cust) return null;
+
+      const invoiceCount = await Invoice.countDocuments({
+        $or: [
+          { customerId: { $in: [id, cust._id] } },
+          ...(cust.phone ? [{ "customer.phone": cust.phone }] : []),
+        ],
+      });
+
+      if (invoiceCount > 0) {
+        const updated = await Customer.findByIdAndUpdate(
+          id,
+          {
+            isActive: false,
+            isDeleted: true,
+            deletedAt: new Date(),
+            deletedBy: user,
+          },
+          { new: true }
+        ).lean();
+        return { customer: updated, permanent: false };
+      } else {
+        await Customer.findByIdAndDelete(id);
+        return { customer: cust, permanent: true };
+      }
+    }
+
+    const store = readStore();
+    const idx = store.customers.findIndex((c) => String(c._id) === String(id));
+    if (idx === -1) return null;
+
+    const cust = store.customers[idx];
+    const hasInvoices = store.invoices.some(
+      (inv: any) =>
+        String(inv.customerId) === String(id) ||
+        (inv.customer?.phone && cust.phone && inv.customer.phone.trim() === cust.phone.trim())
+    );
+
+    if (hasInvoices) {
+      store.customers[idx].isActive = false;
+      store.customers[idx].isDeleted = true;
+      store.customers[idx].deletedAt = new Date().toISOString();
+      store.customers[idx].deletedBy = user;
+      writeStore(store);
+      return { customer: store.customers[idx], permanent: false };
+    } else {
+      store.customers.splice(idx, 1);
+      writeStore(store);
+      return { customer: cust, permanent: true };
+    }
   },
 
   async getCustomerLedger(customerId: string) {
@@ -3782,7 +3838,14 @@ export const DataService = {
     );
   },
 
-  async updateReminderSchedule(id: string, patch: { status?: "active" | "paused"; nextReminderDate?: string }) {
+  async updateReminderSchedule(
+    id: string,
+    patch: {
+      status?: "active" | "paused" | "completed" | "cancelled";
+      stoppedReason?: string;
+      nextReminderDate?: string;
+    }
+  ) {
     if (await checkMongoConnection()) {
       return await PaymentReminder.findByIdAndUpdate(id, { $set: patch }, { new: true }).lean();
     }

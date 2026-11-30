@@ -15,6 +15,9 @@ import {
   MessageSquare,
   Smartphone,
   Bell,
+  Ban,
+  AlertTriangle,
+  XCircle,
 } from "lucide-react";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 import {
@@ -49,6 +52,12 @@ function PaymentRemindersContent() {
   const [runningDue, setRunningDue] = useState(false);
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
+
+  // Cancel schedule modal state
+  const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+  const [reminderToCancel, setReminderToCancel] = useState<any>(null);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelling, setCancelling] = useState(false);
 
   // Settings form
   const [cfg, setCfg] = useState({
@@ -200,6 +209,61 @@ function PaymentRemindersContent() {
     } catch {}
   };
 
+  const handleOpenCancelModal = (rem: any) => {
+    setReminderToCancel(rem);
+    setCancelReason("");
+    setIsCancelModalOpen(true);
+  };
+
+  const handleConfirmCancel = async () => {
+    if (!reminderToCancel) return;
+    try {
+      setCancelling(true);
+      const res = await fetch("/api/reminders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "cancel",
+          reminderId: reminderToCancel._id,
+          reason: cancelReason.trim() || "Cancelled by user",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to cancel reminder schedule");
+
+      toast.success(
+        data.message || `Reminder schedule for ${reminderToCancel.invoiceNumber} cancelled`
+      );
+      setIsCancelModalOpen(false);
+      setReminderToCancel(null);
+      setCancelReason("");
+      loadAll();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Error cancelling reminder schedule");
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const handleResumeSchedule = async (rem: any) => {
+    try {
+      const res = await fetch("/api/reminders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "toggle_status",
+          reminderId: rem._id,
+          status: "active",
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to reactivate schedule");
+      toast.success(`Reminder schedule for ${rem.invoiceNumber} reactivated`);
+      loadAll();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Error reactivating reminder");
+    }
+  };
+
   const toggleChannel = (ch: "email" | "whatsapp" | "sms" | "in_app") => {
     setCfg((prev) => {
       const exists = prev.channels.includes(ch);
@@ -269,6 +333,7 @@ function PaymentRemindersContent() {
 
   const activeCount = reminders.filter((r) => r.status === "active").length;
   const completedCount = reminders.filter((r) => r.status === "completed").length;
+  const cancelledCount = reminders.filter((r) => r.status === "cancelled").length;
   const dueNowCount = reminders.filter(
     (r) => r.status === "active" && new Date(r.nextReminderDate).getTime() <= Date.now()
   ).length;
@@ -332,9 +397,17 @@ function PaymentRemindersContent() {
           <div className="text-[11px] text-amber-600 mt-1">Past next reminder date</div>
         </div>
         <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-xs">
-          <div className="text-xs text-slate-500 font-medium">Completed Schedules</div>
-          <div className="text-xl font-bold text-emerald-600 mt-1 font-mono">{completedCount}</div>
-          <div className="text-[11px] text-slate-400 mt-1">Auto-stopped at â‚¹0 due</div>
+          <div className="text-xs text-slate-500 font-medium">Completed / Stopped</div>
+          <div className="text-xl font-bold text-emerald-600 mt-1 font-mono flex items-baseline gap-1.5">
+            <span>{completedCount}</span>
+            <span className="text-xs font-normal text-slate-400">settled</span>
+            {cancelledCount > 0 && (
+              <span className="text-xs font-normal text-rose-500 font-sans">
+                ({cancelledCount} cancelled)
+              </span>
+            )}
+          </div>
+          <div className="text-[11px] text-slate-400 mt-1">Settled at ₹0 or cancelled</div>
         </div>
         <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-xs">
           <div className="text-xs text-slate-500 font-medium">Reminder Logs Recorded</div>
@@ -453,7 +526,7 @@ function PaymentRemindersContent() {
                                 <button
                                   onClick={() => handleSendSingleNow(String(rem.invoiceId))}
                                   disabled={sendingId === String(rem.invoiceId)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold disabled:opacity-50"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold disabled:opacity-50 transition-colors"
                                   title="Recalculate balance and dispatch reminder now"
                                 >
                                   <Send className="w-3 h-3" />
@@ -461,7 +534,7 @@ function PaymentRemindersContent() {
                                 </button>
                                 <button
                                   onClick={() => handleToggleScheduleStatus(rem)}
-                                  className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-100"
+                                  className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-100 transition-colors"
                                   title={rem.status === "paused" ? "Resume" : "Pause"}
                                 >
                                   {rem.status === "paused" ? (
@@ -470,8 +543,36 @@ function PaymentRemindersContent() {
                                     <Pause className="w-3 h-3 text-amber-600" />
                                   )}
                                 </button>
+                                <button
+                                  onClick={() => handleOpenCancelModal(rem)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50 text-[11px] font-medium transition-colors"
+                                  title="Cancel this payment reminder schedule"
+                                >
+                                  <Ban className="w-3 h-3" />
+                                  <span>Cancel</span>
+                                </button>
                               </div>
                             )}
+                          {rem.status === "cancelled" && (
+                            <div className="inline-flex items-center gap-1.5">
+                              <span
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600"
+                                title={rem.stoppedReason ? `Reason: ${rem.stoppedReason}` : "Schedule cancelled"}
+                              >
+                                <Ban className="w-3 h-3" />
+                                <span>Cancelled</span>
+                              </span>
+                              {rem.remainingBalance > 0 && (
+                                <button
+                                  onClick={() => handleResumeSchedule(rem)}
+                                  className="p-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-emerald-600 transition-colors"
+                                  title="Reactivate Reminder Schedule"
+                                >
+                                  <Play className="w-3 h-3 text-emerald-600" />
+                                </button>
+                              )}
+                            </div>
+                          )}
                           {rem.status === "completed" && (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
                               <CheckCircle2 className="w-3.5 h-3.5" />
@@ -841,6 +942,89 @@ function PaymentRemindersContent() {
           </KyraTabsContent>
         )}
       </KyraTabs>
+
+      {/* Cancel Reminder Confirmation Modal */}
+      {isCancelModalOpen && reminderToCancel && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+            <div className="flex items-center gap-3 text-rose-600 mb-3">
+              <div className="p-2.5 bg-rose-50 rounded-xl">
+                <Ban className="w-5 h-5 text-rose-600" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Cancel Reminder Schedule</h3>
+                <p className="text-xs text-slate-500">Stop recurring reminder notifications</p>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Are you sure you want to cancel the automated payment reminder schedule for Invoice{" "}
+              <span className="font-mono font-bold text-slate-900">{reminderToCancel.invoiceNumber}</span>?
+              No further automatic emails, WhatsApp, or SMS reminders will be dispatched for this invoice.
+            </p>
+
+            <div className="my-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Customer:</span>
+                <span className="font-semibold text-slate-800">{reminderToCancel.customerName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Phone:</span>
+                <span className="font-mono text-slate-700">{reminderToCancel.customerPhone || "-"}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Invoice Total:</span>
+                <span className="font-mono text-slate-800">{formatCurrency(reminderToCancel.invoiceTotal)}</span>
+              </div>
+              <div className="flex justify-between text-amber-700 font-semibold">
+                <span>Remaining Due:</span>
+                <span className="font-mono">{formatCurrency(reminderToCancel.remainingBalance)}</span>
+              </div>
+              {reminderToCancel.reminderCount > 0 && (
+                <div className="flex justify-between text-slate-500 text-[11px] pt-1 border-t border-slate-200">
+                  <span>Reminders Sent So Far:</span>
+                  <span className="font-mono font-semibold">{reminderToCancel.reminderCount} notices</span>
+                </div>
+              )}
+            </div>
+
+            <div className="mb-4">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Reason for Cancellation (Optional)
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. Customer requested stop, dispute under review, offline settlement"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-rose-500"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCancelModalOpen(false);
+                  setReminderToCancel(null);
+                  setCancelReason("");
+                }}
+                className="px-4 py-2 font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
+              >
+                Keep Schedule
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmCancel}
+                disabled={cancelling}
+                className="px-4 py-2 font-semibold bg-rose-600 hover:bg-rose-500 text-white rounded-lg disabled:opacity-50 transition-colors shadow-xs"
+              >
+                {cancelling ? "Cancelling..." : "Confirm Cancel"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
