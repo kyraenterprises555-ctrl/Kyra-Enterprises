@@ -631,23 +631,16 @@ export default function InvoiceDetailsPage() {
         {/* Terms & Signatory */}
         <div className="mt-6 pt-4 border-t border-slate-200 flex flex-col sm:flex-row justify-between gap-4 text-[11px] text-slate-500">
           <div className="whitespace-pre-line max-w-xl">{invoice.termsAndConditions}</div>
-          <div className="text-right shrink-0 space-y-1">
+          <div className="text-right shrink-0 flex flex-col justify-between">
             <div className="font-bold text-slate-900">For {sellerName}</div>
-            <div className="py-1">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                <span>Digitally Verified</span>
-              </span>
-              <div className="text-[10px] text-slate-400 mt-0.5">Computer Generated Invoice</div>
-            </div>
+            <div className="h-14" aria-hidden="true" />
             <div className="text-slate-600 font-medium">Authorized Signatory</div>
           </div>
         </div>
 
-        {/* Computer Generated & Verified Notice Footer */}
-        <div className="mt-4 pt-2.5 border-t border-dashed border-slate-200 text-center text-[10px] text-slate-400 flex items-center justify-center gap-1.5">
-          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-          <span>This bill is computer generated and verified by Kyra Enterprises. No physical signature is required.</span>
+        {/* Computer Generated Invoice Notice Footer */}
+        <div className="mt-4 pt-2.5 border-t border-dashed border-slate-200 text-center text-[10px] text-slate-400">
+          <span>This is computer Generated invoice</span>
         </div>
       </div>
 
