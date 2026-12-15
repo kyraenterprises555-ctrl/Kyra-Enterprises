@@ -162,6 +162,9 @@ export const createInvoiceSchema = z.object({
   paymentMode: z.enum(["cash", "upi", "bank_transfer", "card", "credit", "other"]).optional().default("cash"),
   amountPaid: z.coerce.number().min(0).optional().default(0),
   notes: z.string().optional().default(""),
+  dispatchedThrough: z.string().trim().optional().default(""),
+  lrRrNo: z.string().trim().optional().default(""),
+  eWayBillNo: z.string().trim().optional().default(""),
 });
 
 export const editInvoiceSchema = z.object({
@@ -179,6 +182,9 @@ export const editInvoiceSchema = z.object({
   items: z.array(invoiceItemInputSchema).min(1, "At least one product item is required"),
   dueDate: z.string().optional(),
   notes: z.string().optional().default(""),
+  dispatchedThrough: z.string().trim().optional().default(""),
+  lrRrNo: z.string().trim().optional().default(""),
+  eWayBillNo: z.string().trim().optional().default(""),
   amendmentReason: z.string().trim().min(3, "Amendment / edit reason is required for audit trail"),
 });
 

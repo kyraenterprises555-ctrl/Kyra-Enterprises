@@ -45,6 +45,9 @@ export default function EditInvoicePage() {
   const [items, setItems] = useState<EditableLine[]>([]);
   const [dueDate, setDueDate] = useState("");
   const [notes, setNotes] = useState("");
+  const [dispatchedThrough, setDispatchedThrough] = useState("");
+  const [lrRrNo, setLrRrNo] = useState("");
+  const [eWayBillNo, setEWayBillNo] = useState("");
   const [amendmentReason, setAmendmentReason] = useState("");
 
   useEffect(() => {
@@ -82,6 +85,9 @@ export default function EditInvoicePage() {
           inv.dueDate ? new Date(inv.dueDate).toISOString().split("T")[0] : ""
         );
         setNotes(inv.notes || "");
+        setDispatchedThrough(inv.dispatchedThrough || "");
+        setLrRrNo(inv.lrRrNo || "");
+        setEWayBillNo(inv.eWayBillNo || "");
 
         setItems(
           (inv.items || []).map((it: any) => ({
@@ -211,6 +217,9 @@ export default function EditInvoicePage() {
           })),
           dueDate: dueDate || undefined,
           notes,
+          dispatchedThrough,
+          lrRrNo,
+          eWayBillNo,
           amendmentReason: amendmentReason.trim(),
         }),
       });
@@ -467,6 +476,44 @@ export default function EditInvoicePage() {
               placeholder="e.g. Updated item quantity and applied authorized trade discount as requested by customer"
               className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-slate-900 focus:outline-none focus:border-emerald-500"
             />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Dispatched Through <span className="text-[10px] font-normal text-slate-400">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={dispatchedThrough}
+                onChange={(e) => setDispatchedThrough(e.target.value)}
+                placeholder="e.g. Van, Transport, Courier"
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Bill of Lading / LR-RR No. <span className="text-[10px] font-normal text-slate-400">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={lrRrNo}
+                onChange={(e) => setLrRrNo(e.target.value)}
+                placeholder="Optional LR / RR number"
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                e-Way Bill No. <span className="text-[10px] font-normal text-slate-400">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={eWayBillNo}
+                onChange={(e) => setEWayBillNo(e.target.value)}
+                placeholder="Optional 12-digit e-Way Bill No."
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900"
+              />
+            </div>
           </div>
           <div>
             <label className="block font-semibold text-slate-700 mb-1">Invoice Notes</label>

@@ -89,6 +89,9 @@ export interface IInvoice extends Document {
   balanceDue: number;
   payments: IInvoicePaymentRecord[];
   notes?: string;
+  dispatchedThrough?: string;
+  lrRrNo?: string;
+  eWayBillNo?: string;
   termsAndConditions?: string;
   status: "finalized" | "amended" | "cancelled" | "deleted";
   revisionNumber: number;
@@ -223,6 +226,9 @@ const InvoiceSchema = new Schema<IInvoice>(
       },
     ],
     notes: { type: String, default: "" },
+    dispatchedThrough: { type: String, default: "" },
+    lrRrNo: { type: String, default: "" },
+    eWayBillNo: { type: String, default: "" },
     termsAndConditions: { type: String, default: "" },
     status: {
       type: String,

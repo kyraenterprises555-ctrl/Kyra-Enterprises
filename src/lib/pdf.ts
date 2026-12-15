@@ -67,6 +67,9 @@ export interface InvoicePdfData {
   isInterState: boolean;
   amountPaid: number;
   balanceDue: number;
+  dispatchedThrough?: string;
+  lrRrNo?: string;
+  eWayBillNo?: string;
   termsAndConditions?: string;
 }
 
@@ -281,6 +284,29 @@ export async function generateInvoicePdf(
   );
 
   currentY += metaHeight + 4;
+
+  // 3b. OPTIONAL DISPATCH & E-WAY BILL STRIP (only rendered when any field is filled)
+  const dispatchParts = [
+    invoice.dispatchedThrough ? `Dispatched Through: ${invoice.dispatchedThrough}` : "",
+    invoice.lrRrNo ? `LR / RR No.: ${invoice.lrRrNo}` : "",
+    invoice.eWayBillNo ? `e-Way Bill No.: ${invoice.eWayBillNo}` : "",
+  ].filter(Boolean);
+
+  if (dispatchParts.length > 0) {
+    doc.setDrawColor(...borderCol);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(margin, currentY, contentWidth, 8, 1.2, 1.2, "S");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.3);
+    doc.setTextColor(...textDark);
+    const colW = contentWidth / dispatchParts.length;
+    dispatchParts.forEach((part, idx) => {
+      doc.text(part, margin + 3 + idx * colW, currentY + 5.2, {
+        maxWidth: colW - 6,
+      });
+    });
+    currentY += 11;
+  }
 
   // 4. LINE ITEMS TABLE
   const isInter = invoice.isInterState;

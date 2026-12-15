@@ -78,6 +78,9 @@ function BillingEngineContent() {
   >("cash");
   const [amountPaid, setAmountPaid] = useState<string>("");
   const [notes, setNotes] = useState("");
+  const [dispatchedThrough, setDispatchedThrough] = useState("");
+  const [lrRrNo, setLrRrNo] = useState("");
+  const [eWayBillNo, setEWayBillNo] = useState("");
   const [generating, setGenerating] = useState(false);
 
   useEffect(() => {
@@ -400,6 +403,9 @@ function BillingEngineContent() {
           paymentMode,
           amountPaid: paidNum,
           notes,
+          dispatchedThrough,
+          lrRrNo,
+          eWayBillNo,
         }),
       });
 
@@ -856,6 +862,47 @@ function BillingEngineContent() {
               </span>
             </div>
           )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Dispatched Through <span className="text-[10px] font-normal text-slate-400">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={dispatchedThrough}
+                onChange={(e) => setDispatchedThrough(e.target.value)}
+                placeholder="e.g. Van, Transport, Courier"
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Bill of Lading / LR-RR No. <span className="text-[10px] font-normal text-slate-400">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={lrRrNo}
+                onChange={(e) => setLrRrNo(e.target.value)}
+                placeholder="Optional LR / RR number"
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                e-Way Bill No. <span className="text-[10px] font-normal text-slate-400">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={eWayBillNo}
+                onChange={(e) => setEWayBillNo(e.target.value)}
+                placeholder="Optional 12-digit e-Way Bill No."
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900"
+              />
+            </div>
+          </div>
 
           <div>
             <label className="block font-semibold text-slate-700 mb-1">Invoice Notes</label>

@@ -473,6 +473,24 @@ export default function InvoiceDetailsPage() {
                 {invoice.isInterState ? "Inter-State (IGST)" : "Intra-State (CGST + SGST)"}
               </span>
             </div>
+            {invoice.dispatchedThrough && (
+              <div className="flex justify-between">
+                <span className="text-slate-500">Dispatched Through:</span>
+                <span className="font-semibold text-slate-900">{invoice.dispatchedThrough}</span>
+              </div>
+            )}
+            {invoice.lrRrNo && (
+              <div className="flex justify-between">
+                <span className="text-slate-500">LR / RR No.:</span>
+                <span className="font-mono font-semibold text-slate-900">{invoice.lrRrNo}</span>
+              </div>
+            )}
+            {invoice.eWayBillNo && (
+              <div className="flex justify-between">
+                <span className="text-slate-500">e-Way Bill No.:</span>
+                <span className="font-mono font-semibold text-slate-900">{invoice.eWayBillNo}</span>
+              </div>
+            )}
           </div>
         </div>
 

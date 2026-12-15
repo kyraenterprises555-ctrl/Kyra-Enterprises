@@ -1890,6 +1890,9 @@ export const DataService = {
     paymentMode?: "cash" | "upi" | "bank_transfer" | "card" | "credit" | "other";
     amountPaid?: number;
     notes?: string;
+    dispatchedThrough?: string;
+    lrRrNo?: string;
+    eWayBillNo?: string;
     user: { userId?: string; userName?: string };
   }) {
     const settings = await this.getSettings();
@@ -2079,6 +2082,9 @@ export const DataService = {
               balanceDue,
               payments: paymentsSubdoc,
               notes: payload.notes || "",
+              dispatchedThrough: payload.dispatchedThrough || "",
+              lrRrNo: payload.lrRrNo || "",
+              eWayBillNo: payload.eWayBillNo || "",
               termsAndConditions: settings.invoiceTerms || "",
               status: "finalized",
               revisionNumber: 1,
@@ -2261,6 +2267,9 @@ export const DataService = {
             ]
           : [],
       notes: payload.notes || "",
+      dispatchedThrough: payload.dispatchedThrough || "",
+      lrRrNo: payload.lrRrNo || "",
+      eWayBillNo: payload.eWayBillNo || "",
       termsAndConditions: settings.invoiceTerms || "",
       status: "finalized",
       revisionNumber: 1,
@@ -2450,6 +2459,9 @@ export const DataService = {
       }>;
       dueDate?: string;
       notes?: string;
+      dispatchedThrough?: string;
+      lrRrNo?: string;
+      eWayBillNo?: string;
       amendmentReason: string;
       user: { userId?: string; userName?: string; role?: string };
     }
@@ -2620,6 +2632,9 @@ export const DataService = {
       balanceDue: newBalanceDue,
       paymentStatus: newPaymentStatus,
       notes: payload.notes ?? existing.notes ?? "",
+      dispatchedThrough: payload.dispatchedThrough ?? existing.dispatchedThrough ?? "",
+      lrRrNo: payload.lrRrNo ?? existing.lrRrNo ?? "",
+      eWayBillNo: payload.eWayBillNo ?? existing.eWayBillNo ?? "",
       status: "amended" as const,
       revisionNumber: nextRevisionNumber,
       lastEditedAt: new Date(),
